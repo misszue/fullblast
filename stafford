@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Amazon Trek: Head Tilt Challenge</title>
+    
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-core"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-converter"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-backend-webgl"></script>
+
+    <style>
+        body {
+            margin: 0;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: #2d5a27; /* Deep jungle green */
+            color: white;
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+
+        /* Nature-themed background */
+        #game-container {
+            position: relative;
+            width: 100vw;
+            height: 100vh;
+            background: linear-gradient(rgba(0,0,0,0.5), rgba(0,0,0,0.5)), 
+                        url('https://images.unsplash.com/photo-1518709268805-4e9042af9f23?auto=format&fit=crop&w=1920&q=80');
+            background-size: cover;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            text-align: center;
+        }
+
+        #camera-feed {
+            position: absolute;
+            bottom: 20px;
+            right: 20px;
+            width: 200px;
+            border-radius: 10px;
+            border: 3px solid #fff;
+            transform: scaleX(-1); /* Mirror view for natural movement */
+        }
+
+        #question-card {
+            background: rgba(255, 255, 255, 0.9);
+            color: #333;
+            padding: 30px;
+            border-radius: 20px;
+            width: 80%;
+            max-width: 800px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+            margin-bottom: 20px;
+        }
+
+        .controls {
+            display: flex;
+            justify-content: space-between;
+            width: 100%;
+            position: absolute;
+            top: 50%;
+            padding: 0 50px;
+            box-sizing: border-box;
+            pointer-events: none;
+        }
+
+        .indicator {
+            font-size: 2rem;
+            font-weight: bold;
+            padding: 20px;
+            border-radius: 10px;
+            background: rgba(0,0,0,0.3);
+        }
+
+        .active-true { background: #4CAF50 !important; color: white; transform: scale(1.1); }
+        .active-false { background: #f44336 !important; color: white; transform: scale(1.1); }
+
+        #score { font-size: 1.5rem; position: absolute; top: 20px; left: 20px; }
+        #loading { font-size: 1.5rem; }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <div id="loading">🍃 Loading Jungle Expedition... Please allow camera access.</div>
+    
+    <div id="score">Score: 0</div>
+
+    <div id="question-card" style="display:none;">
+        <h2 id="question-text">Question goes here?</h2>
+        <p>Tilt <span style="color:green; font-weight:bold;">LEFT for TRUE</span> or <span style="color:red; font-weight:bold;">RIGHT for FALSE</span></p>
+    </div>
+
+    <div class="controls">
+        <div id="left-box" class="indicator">⬅️ TRUE</div>
+        <div id="right-box" class="indicator">FALSE ➡️</div>
+    </div>
+
+    <video id="camera-feed" autoplay playsinline></video>
+</div>
+
+<script>
+    const videoElement = document.getElementById('camera-feed');
+    const questionText = document.getElementById('question-text');
+    const questionCard = document.getElementById('question-card');
+    const loadingScreen = document.getElementById('loading');
+    const leftBox = document.getElementById('left-box');
+    const rightBox = document.getElementById('right-box');
+    const scoreElement = document.getElementById('score');
+
+    let score = 0;
+    let currentQ = 0;
+    let canAnswer = true;
+
+    // Content from the provided document
+    const questions = [
+        { q: "Ed Stafford is from the UK.", a: true },
+        { q: "The Amazon river is 40,000 miles long.", a: false }, // It's 4,000
+        { q: "Cho is a forester from Peru.", a: true },
+        { q: "They reached the Atlantic in 86 days.", a: false }, // It's 860
+        { q: "Stafford used a typewriter to blog.", a: false }, // He used a laptop
+        { q: "They encountered giant poisonous snakes.", a: true },
+        { q: "Stafford was stung by scorpions twice.", a: true },
+        { q: "The maps they used were always reliable.", a: false }, // They weren't
+        { q: "Some isolated communities saw them as a threat.", a: true },
+        { q: "The expedition aimed to raise awareness of rainforest destruction.", a: true }
+    ];
+
+    // Initialize Face Mesh
+    const faceMesh = new FaceMesh({
+        locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/${file}`
+    });
+
+    faceMesh.setOptions({
+        maxNumFaces: 1,
+        refineLandmarks: true,
+        minDetectionConfidence: 0.5,
+        minTrackingConfidence: 0.5
+    });
+
+    faceMesh.onResults(onResults);
+
+    // Setup Camera
+    async function setupCamera() {
+        const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+        videoElement.srcObject = stream;
+        videoElement.onloadedmetadata = () => {
+            loadingScreen.style.display = 'none';
+            questionCard.style.display = 'block';
+            startQuestion();
+        };
+    }
+
+    function startQuestion() {
+        if (currentQ < questions.length) {
+            questionText.innerText = questions[currentQ].q;
+            canAnswer = true;
+        } else {
+            questionText.innerText = "Expedition Complete! Final Score: " + score;
+        }
+    }
+
+    function onResults(results) {
+        if (!results.multiFaceLandmarks || results.multiFaceLandmarks.length === 0 || !canAnswer) {
+            return;
+        }
+
+        const landmarks = results.multiFaceLandmarks[0];
+        // Landmark 33 is Left Eye, 263 is Right Eye (approx)
+        const leftEye = landmarks[33];
+        const rightEye = landmarks[263];
+
+        // Calculate vertical difference for tilt
+        const tilt = leftEye.y - rightEye.y;
+
+        // Reset visual cues
+        leftBox.classList.remove('active-true');
+        rightBox.classList.remove('active-false');
+
+        if (tilt > 0.05) { // Tilted Left
+            leftBox.classList.add('active-true');
+            checkAnswer(true);
+        } else if (tilt < -0.05) { // Tilted Right
+            rightBox.classList.add('active-false');
+            checkAnswer(false);
+        }
+    }
+
+    function checkAnswer(pupilChoice) {
+        canAnswer = false; // Prevent multiple triggers
+        const correct = questions[currentQ].a;
+
+        if (pupilChoice === correct) {
+            score++;
+            scoreElement.innerText = "Score: " + score;
+            questionCard.style.background = "#d4edda"; // Green feedback
+        } else {
+            questionCard.style.background = "#f8d7da"; // Red feedback
+        }
+
+        // Wait 2 seconds before next question
+        setTimeout(() => {
+            questionCard.style.background = "rgba(255,255,255,0.9)";
+            currentQ++;
+            startQuestion();
+        }, 2000);
+    }
+
+    // Start everything
+    setupCamera();
+    const camera = new (window.requestAnimationFrame ? 
+        function() {
+            const loop = async () => {
+                await faceMesh.send({image: videoElement});
+                window.requestAnimationFrame(loop);
+            };
+            loop();
+        } : 
+        function() { setInterval(async () => { await faceMesh.send({image: videoElement}); }, 100); }
+    )();
+
+</script>
+</body>
+</html>
